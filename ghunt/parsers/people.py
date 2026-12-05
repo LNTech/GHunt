@@ -60,7 +60,8 @@ class PersonPhoto(Parser):
             self.isDefault, self.flathash = await is_default_profile_pic(as_client, self.url)
             
         elif photo_type == "cover_photo":
-            self.url = '='.join(photo_data.get("imageUrl").split("=")[:-1])
+            image_url = photo_data.get("imageUrl") or photo_data.get("url") or ""
+            self.url = '='.join(image_url.split("=")[:-1]) if "=" in image_url else image_url
             if (isDefault := photo_data.get("isDefault")):
                 self.isDefault = isDefault
         else:
@@ -107,11 +108,15 @@ class PersonInAppReachability(Parser):
 
     def _scrape(self, apps_data, container_name: str):
         for app in apps_data:
-            if app["metadata"]["container"] == container_name:
+            if get_container(app) == container_name and app.get("appType"):
                 self.apps.append(app["appType"].title())
 
 class PersonContainers(dict):
     pass
+
+def get_container(data: Dict[str, any], default: str = "unknown") -> str:
+    """Safely get the container name; Google sometimes omits it."""
+    return (data.get("metadata") or {}).get("container") or data.get("container") or default
 
 class Person(Parser):
     def __init__(self):
@@ -131,43 +136,42 @@ class Person(Parser):
             for email_data in person_data["email"]:
                 person_email = PersonEmail()
                 person_email._scrape(email_data)
-                self.emails[email_data["metadata"]["container"]] = person_email
+                self.emails[get_container(email_data)] = person_email
 
         if person_data.get("name"):
             for name_data in person_data["name"]:
                 person_name = PersonName()
                 person_name._scrape(name_data)
-                self.names[name_data["metadata"]["container"]] = person_name
+                self.names[get_container(name_data)] = person_name
 
         if person_data.get("readOnlyProfileInfo"):
             for profile_data in person_data["readOnlyProfileInfo"]:
                 person_profile = PersonProfileInfo()
                 person_profile._scrape(profile_data)
-                self.profileInfos[profile_data["metadata"]["container"]] = person_profile
+                self.profileInfos[get_container(profile_data)] = person_profile
 
                 if person_data.get("photo"):
                     for photo_data in person_data["photo"]:
                         person_photo = PersonPhoto()
                         await person_photo._scrape(as_client, photo_data, "profile_photo")
-                        self.profilePhotos[profile_data["metadata"]["container"]] = person_photo
+                        self.profilePhotos[get_container(profile_data)] = person_photo
 
         if (source_ids := person_data.get("metadata", {}).get("identityInfo", {}).get("sourceIds")):
             for source_ids_data in source_ids:
                 person_source_ids = PersonSourceIds()
                 person_source_ids._scrape(source_ids_data)
-                self.sourceIds[source_ids_data["container"]] = person_source_ids
+                self.sourceIds[get_container(source_ids_data)] = person_source_ids
 
         if person_data.get("coverPhoto"):
             for cover_photo_data in person_data["coverPhoto"]:
                 person_cover_photo = PersonPhoto()
                 await person_cover_photo._scrape(as_client, cover_photo_data, "cover_photo")
-                container = cover_photo_data.get("metadata", {}).get("container", "unknown")
-                self.coverPhotos[container] = person_cover_photo
+                self.coverPhotos[get_container(cover_photo_data)] = person_cover_photo
 
         if (apps_data := person_data.get("inAppReachability")):
             containers_names = set()
             for app_data in person_data["inAppReachability"]:
-                containers_names.add(app_data["metadata"]["container"])
+                containers_names.add(get_container(app_data))
 
             for container_name in containers_names:
                 person_app_reachability = PersonInAppReachability()
